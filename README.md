@@ -1,7 +1,7 @@
 # 趣图生花 · FunMeme
 
 <p align="center">
-  <img src="utools/logo.png" width="96" height="96" alt="FunMeme" />
+  <img src="https://farfarfun.com/brand/png/icon/funmeme-256.png" width="96" height="96" alt="FunMeme" />
 </p>
 
 离线秒开、按需联网的 uTools 表情包与斗图工作室：内置 12 款离线精选斗图卡片与 10 款手绘矢量梗图模板，支持一键加字加贴纸、8 款爆款文字大字报表情、80+ Emoji 与 60+ 颜文字检索（含 512px 大号贴纸 PNG 生成），并可按需接入 Imgflip / GIPHY / Tenor / 自定义 JSON 公开接口在线搜图。
