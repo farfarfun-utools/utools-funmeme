@@ -393,17 +393,18 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="topbar-actions">
-          <button type="button" class="btn btn-sm" @click="handleOpenLocalImage">
+          <button type="button" class="btn btn-sm" :title="t(state.settings.locale, 'topbar.import')" @click="handleOpenLocalImage">
             <AppIcon name="upload" :size="13" />
             <span class="hide-narrow">{{ t(state.settings.locale, 'topbar.import') }}</span>
           </button>
-          <button type="button" class="btn btn-sm btn-primary" @click="state.activeView = 'textmeme'">
+          <button type="button" class="btn btn-sm btn-primary" :title="t(state.settings.locale, 'topbar.quickText')" @click="state.activeView = 'textmeme'">
             <AppIcon name="type" :size="13" />
             <span class="hide-narrow">{{ t(state.settings.locale, 'topbar.quickText') }}</span>
           </button>
           <button
             type="button"
             class="btn btn-sm"
+            :aria-label="t(state.settings.locale, 'topbar.vault') + ' ' + state.favorites.length"
             @click="
               () => {
                 vaultInitialTab = 'favorites'
