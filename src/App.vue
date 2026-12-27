@@ -15,23 +15,20 @@ import {
   sanitizeExportFilename,
   saveStudioState,
   type OnlineApiSettings,
+  type FunMemeState,
   type ThemeMode,
   type ViewId,
 } from './lib/storage'
-import type { MemeTemplateId } from './lib/templates'
+import type { MemePreset } from './lib/templates'
 import logoUrl from '../utools/logo.png'
 
-const state = reactive(loadStudioState())
+let readFailed = false
+const state = reactive(loadStudioState(() => { readFailed = true }))
 const sidebarCollapsed = ref(false)
 const toastText = ref('')
 const incomingImage = ref<{ url: string; name: string } | null>(null)
-const incomingPreset = ref<{
-  templateId: MemeTemplateId
-  topText: string
-  bottomText: string
-  nonce: number
-} | null>(null)
-const incomingTextMeme = ref('')
+const incomingPreset = ref<MemePreset | null>(null)
+const incomingTextMeme = ref<{ text: string } | null>(null)
 const vaultInitialTab = ref<'favorites' | 'settings'>('favorites')
 
 let toastTimer: number | null = null
@@ -55,7 +52,7 @@ function showToast(msg: string) {
   if (toastTimer !== null) window.clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => {
     toastText.value = ''
-  }, 2000)
+  }, 3800)
 }
 
 function resolveSystemDark(): boolean {
@@ -74,26 +71,17 @@ function applyTheme(mode: ThemeMode) {
   document.documentElement.dataset.theme = effective
 }
 
-function persist() {
-  return saveStudioState({
-    version: state.version,
-    activeView: state.activeView,
-    favorites: [...state.favorites],
-    apiSettings: { ...state.apiSettings },
-    settings: { ...state.settings },
-  })
+function persist(patch: Partial<FunMemeState> = {}) {
+  if (readFailed || !saveStudioState({ ...state, ...patch })) {
+    showToast(t(state.settings.locale, readFailed ? 'toast.readFailed' : 'toast.storageFull'))
+    return false
+  }
+  Object.assign(state, patch)
+  return true
 }
 
-watch(
-  () => state.settings.theme,
-  (mode) => {
-    applyTheme(mode)
-    persist()
-  },
-  { immediate: true },
-)
-
-watch(() => [state.activeView, state.settings.locale], persist)
+watch(() => state.settings.theme, applyTheme, { immediate: true })
+watch(() => [state.activeView, state.settings.locale, state.settings.theme], () => persist())
 
 function cycleTheme() {
   const order: ThemeMode[] = ['system', 'light', 'dark']
@@ -215,19 +203,12 @@ function handleOpenLocalImage() {
 
 function handleSendToMaker(payload: {
   url?: string
-  templateId?: MemeTemplateId
-  topText?: string
-  bottomText?: string
+  preset?: MemePreset
   title: string
 }) {
-  if (payload.templateId) {
+  if (payload.preset) {
     incomingImage.value = null
-    incomingPreset.value = {
-      templateId: payload.templateId,
-      topText: payload.topText ?? '',
-      bottomText: payload.bottomText ?? '',
-      nonce: Date.now(),
-    }
+    incomingPreset.value = { ...payload.preset }
   } else if (payload.url) {
     incomingImage.value = { url: payload.url, name: payload.title }
   }
@@ -240,33 +221,24 @@ function handleSaveFavorite(item: {
   dataUrl: string
   source: 'discover' | 'maker' | 'textmeme' | 'emoji'
 }) {
-  const prev = [...state.favorites]
-  state.favorites = addFavoriteItem(state.favorites, item)
-  const res = persist()
-  if (!res.ok && res.reason === 'quota') {
-    state.favorites = prev
-    showToast(t(state.settings.locale, 'toast.storageFull'))
-    return
-  }
-  if (res.trimmed && res.keptFavorites) {
-    state.favorites = res.keptFavorites
-    showToast(t(state.settings.locale, 'toast.storageTrimmed'))
-    return
-  }
-  showToast(t(state.settings.locale, 'toast.saved'))
+  const favorites = addFavoriteItem(state.favorites, item)
+  if (!favorites) return showToast(t(state.settings.locale, 'toast.limit'))
+  if (favorites === state.favorites) return showToast(t(state.settings.locale, 'discover.saved'))
+  if (persist({ favorites })) showToast(t(state.settings.locale, 'toast.saved'))
 }
 
 function handleRemoveFavorite(id: string) {
-  state.favorites = removeFavoriteItem(state.favorites, id)
-  persist()
-  showToast(t(state.settings.locale, 'toast.removed'))
+  if (persist({ favorites: removeFavoriteItem(state.favorites, id) })) showToast(t(state.settings.locale, 'toast.removed'))
+}
+
+function savePreset(preset: MemePreset) {
+  const presets = state.presets.filter((item) => JSON.stringify(item) !== JSON.stringify(preset))
+  if (persist({ presets: [preset, ...presets] })) showToast(t(state.settings.locale, 'toast.presetSaved'))
 }
 
 function handleUpdateApiSettings(next: OnlineApiSettings) {
   const cleared = !next.giphyApiKey && !next.tenorApiKey && !next.customApiUrl
-  state.apiSettings = { ...next }
-  persist()
-  showToast(t(state.settings.locale, cleared ? 'toast.settingsCleared' : 'toast.settingsSaved'))
+  if (persist({ apiSettings: { ...next } })) showToast(t(state.settings.locale, cleared ? 'toast.settingsCleared' : 'toast.settingsSaved'))
 }
 
 function handleOpenApiSettings() {
@@ -319,7 +291,7 @@ onMounted(() => {
         return
       }
       if (action.code === 'meme-over' && typeof action.payload === 'string' && action.payload.trim()) {
-        incomingTextMeme.value = action.payload.trim()
+        incomingTextMeme.value = { text: action.payload.trim() }
         state.activeView = 'textmeme'
       }
     })
@@ -447,60 +419,65 @@ onBeforeUnmount(() => {
 
       <!-- Active View Stage -->
       <main class="main-stage">
-        <DiscoverView
-          v-if="state.activeView === 'discover'"
-          :locale="state.settings.locale"
-          :favorites="state.favorites"
-          :api-settings="state.apiSettings"
-          @copy-image="copyImage"
-          @send-to-maker="handleSendToMaker"
-          @save-favorite="handleSaveFavorite"
-          @open-api-settings="handleOpenApiSettings"
-        />
+        <KeepAlive include="MakerView,TextMemeView">
+          <DiscoverView
+            v-if="state.activeView === 'discover'"
+            :locale="state.settings.locale"
+            :favorites="state.favorites"
+            :api-settings="state.apiSettings"
+            @copy-image="copyImage"
+            @send-to-maker="handleSendToMaker"
+            @save-favorite="handleSaveFavorite"
+            @open-api-settings="handleOpenApiSettings"
+          />
 
-        <MakerView
-          v-else-if="state.activeView === 'maker'"
-          :locale="state.settings.locale"
-          :incoming-image="incomingImage"
-          :incoming-preset="incomingPreset"
-          @copy-image="copyImage"
-          @export-image="exportImage"
-          @save-favorite="handleSaveFavorite"
-          @open-local-image="handleOpenLocalImage"
-          @clear-incoming-image="incomingImage = null"
-          @drop-image="(url, name) => (incomingImage = { url, name })"
-        />
+          <MakerView
+            v-else-if="state.activeView === 'maker'"
+            :locale="state.settings.locale"
+            :incoming-image="incomingImage"
+            :incoming-preset="incomingPreset"
+            :presets="state.presets"
+            @save-preset="savePreset"
+            @remove-preset="(i) => persist({ presets: state.presets.filter((_, index) => index !== i) })"
+            @copy-image="copyImage"
+            @export-image="exportImage"
+            @save-favorite="handleSaveFavorite"
+            @open-local-image="handleOpenLocalImage"
+            @clear-incoming-image="incomingImage = null"
+            @drop-image="(url, name) => (incomingImage = { url, name })"
+          />
 
-        <TextMemeView
-          v-else-if="state.activeView === 'textmeme'"
-          :locale="state.settings.locale"
-          :incoming-text="incomingTextMeme"
-          @copy-image="copyImage"
-          @export-image="exportImage"
-          @save-favorite="handleSaveFavorite"
-        />
+          <TextMemeView
+            v-else-if="state.activeView === 'textmeme'"
+            :locale="state.settings.locale"
+            :incoming-text="incomingTextMeme"
+            @copy-image="copyImage"
+            @export-image="exportImage"
+            @save-favorite="handleSaveFavorite"
+          />
 
-        <EmojiView
-          v-else-if="state.activeView === 'emoji'"
-          :locale="state.settings.locale"
-          @copy-text="copyText"
-          @copy-image="copyImage"
-          @export-image="exportImage"
-        />
+          <EmojiView
+            v-else-if="state.activeView === 'emoji'"
+            :locale="state.settings.locale"
+            @copy-text="copyText"
+            @copy-image="copyImage"
+            @export-image="exportImage"
+          />
 
-        <VaultView
-          v-else
-          :locale="state.settings.locale"
-          :favorites="state.favorites"
-          :api-settings="state.apiSettings"
-          :initial-tab="vaultInitialTab"
-          @copy-image="copyImage"
-          @export-image="exportImage"
-          @send-to-maker="handleSendToMaker"
-          @remove-favorite="handleRemoveFavorite"
-          @update-settings="handleUpdateApiSettings"
-          @go-maker="state.activeView = 'maker'"
-        />
+          <VaultView
+            v-else
+            :locale="state.settings.locale"
+            :favorites="state.favorites"
+            :api-settings="state.apiSettings"
+            :initial-tab="vaultInitialTab"
+            @copy-image="copyImage"
+            @export-image="exportImage"
+            @send-to-maker="handleSendToMaker"
+            @remove-favorite="handleRemoveFavorite"
+            @update-settings="handleUpdateApiSettings"
+            @go-maker="state.activeView = 'maker'"
+          />
+        </KeepAlive>
       </main>
 
       <!-- Slim Status Bar -->
@@ -509,8 +486,8 @@ onBeforeUnmount(() => {
           <span class="status-dot" />
           <span class="status-msg">{{ t(state.settings.locale, 'status.offline') }}</span>
         </span>
-        <span v-if="toastText" class="status-toast">
-          <AppIcon name="check" :size="12" />
+        <span v-if="readFailed" role="alert">{{ t(state.settings.locale, 'toast.readFailed') }}</span>
+        <span v-else-if="toastText" class="status-toast" role="status">
           {{ toastText }}
         </span>
         <span v-else class="status-right mono">
@@ -706,8 +683,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 26px;
-  padding: 0 12px;
+  min-height: 26px;
+  padding: 3px 12px;
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
   font-size: 11px;
@@ -742,7 +719,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   color: var(--accent);
   font-weight: 600;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .status-right {
@@ -756,6 +733,7 @@ onBeforeUnmount(() => {
     align-items: center;
     padding: 8px 4px;
   }
+  .statusbar:has([role]) .status-left,
   .brand-text,
   .nav-label,
   .nav-text,

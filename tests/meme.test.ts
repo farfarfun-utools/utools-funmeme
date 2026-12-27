@@ -178,6 +178,7 @@ describe('FunMeme core libraries', () => {
       dataUrl: 'data:image/png;base64,AAAA',
       source: 'maker',
     })
+    if (!nextFavs) throw new Error('Unexpected capacity limit')
     expect(nextFavs).toHaveLength(1)
     // Deduplicates identical item
     expect(
@@ -235,7 +236,7 @@ describe('FunMeme core libraries', () => {
     expect(fitted.totalHeight).toBeLessThanOrEqual(160)
   })
 
-  it('sanitizes export filenames and reports localStorage quota trimming gracefully', () => {
+  it('sanitizes filenames and leaves the original vault intact when storage is full', () => {
     expect(sanitizeExportFilename('  老板/画饼:*?"<>|  ')).toBe('老板_画饼.png')
     expect(sanitizeExportFilename('...///...')).toBe('funmeme.png')
     expect(sanitizeExportFilename('///')).toBe('funmeme.png')
@@ -263,9 +264,26 @@ describe('FunMeme core libraries', () => {
       { id: '1', title: 'A', dataUrl: `data:image/png;base64,${'A'.repeat(120)}`, source: 'maker', createdAt: 1 },
       { id: '2', title: 'B', dataUrl: `data:image/png;base64,${'B'.repeat(240)}`, source: 'maker', createdAt: 2 },
     ]
-    const res = saveStudioState(state)
-    expect(res.ok).toBe(true)
-    expect(res.trimmed).toBe(true)
-    expect(res.keptFavorites).toHaveLength(1)
+    const original = state.favorites.slice(0, 1)
+    expect(saveStudioState({ ...state, favorites: original })).toBe(true)
+    expect(saveStudioState(state)).toBe(false)
+    expect(loadStudioState().favorites).toEqual(original)
+    expect(saveStudioState({ ...state, favorites: [{ ...original[0], dataUrl: 'data:image/png;base64,' + 'A'.repeat(500) }] })).toBe(false)
+    expect(loadStudioState().favorites).toEqual(original)
+  })
+
+  it('deduplicates before checking capacity and never evicts the oldest item', () => {
+    const state = loadStudioState()
+    const entry = { title: '0', dataUrl: 'data:image/png;base64,AAAA', source: 'maker' as const }
+    state.favorites = Array.from({ length: 36 }, (_, i) => ({ ...entry, id: String(i), title: String(i), createdAt: i }))
+    expect(saveStudioState(state)).toBe(true)
+    expect(addFavoriteItem(state.favorites, entry)).toBe(state.favorites)
+    expect(addFavoriteItem(state.favorites, { ...entry, title: '37' })).toBeNull()
+    state.settings.theme = 'dark'
+    expect(saveStudioState(state)).toBe(true)
+    expect(loadStudioState().favorites).toEqual(state.favorites)
+    state.favorites.push({ ...entry, id: '37', createdAt: 37 })
+    expect(saveStudioState(state)).toBe(false)
+    expect(loadStudioState().favorites).toHaveLength(36)
   })
 })
