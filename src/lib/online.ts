@@ -1,3 +1,4 @@
+import type { MemePreset } from './templates'
 import type { OnlineApiSettings } from './storage'
 
 export type OnlineSourceId = 'offline' | 'imgflip' | 'giphy' | 'tenor' | 'custom'
@@ -9,9 +10,7 @@ export interface MemeFeedItem {
   previewUrl: string
   source: OnlineSourceId
   tags: string[]
-  templateId?: string
-  topText?: string
-  bottomText?: string
+  preset?: MemePreset
 }
 
 function isSafeImageUrl(val: unknown): val is string {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, toRefs, watch } from 'vue'
 import AppIcon from '../AppIcon.vue'
 import { t } from '../../lib/i18n'
 import type { Locale } from '../../lib/storage'
@@ -8,42 +8,37 @@ import {
   MEME_TEMPLATES,
   QUICK_STICKER_BADGES,
   renderMemeToCanvas,
-  type MemeAlign,
-  type MemeShape,
+  type MemePreset,
   type MemeTemplateId,
 } from '../../lib/templates'
 
 const props = defineProps<{
   locale: Locale
   incomingImage: { url: string; name: string } | null
-  incomingPreset: {
-    templateId: MemeTemplateId
-    topText: string
-    bottomText: string
-    nonce: number
-  } | null
+  incomingPreset: MemePreset | null
+  presets: MemePreset[]
 }>()
 
 const emit = defineEmits<{
   (e: 'copy-image', dataUrl: string, title: string): void
   (e: 'export-image', dataUrl: string, filename: string): void
   (e: 'save-favorite', item: { title: string; dataUrl: string; source: 'maker' }): void
+  (e: 'save-preset', preset: MemePreset): void
+  (e: 'remove-preset', index: number): void
   (e: 'open-local-image'): void
   (e: 'clear-incoming-image'): void
   (e: 'drop-image', dataUrl: string, name: string): void
 }>()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
-const templateId = ref<MemeTemplateId>('panda-think')
-const topText = ref('让我仔细想想')
-const bottomText = ref('这需求到底合不合理')
-const fontSize = ref(42)
-const fillColor = ref('#FFFFFF')
-const strokeColor = ref('#111827')
-const strokeWidth = ref(5)
-const align = ref<MemeAlign>('center')
-const shape = ref<MemeShape>('square')
-const badge = ref('笑死')
+const draft = reactive<MemePreset>({
+  templateId: 'panda-think', topText: '让我仔细想想', bottomText: '这需求到底合不合理',
+  fontSize: 42, fillColor: '#FFFFFF', strokeColor: '#111827', strokeWidth: 5,
+  align: 'center', shape: 'square', badge: '笑死',
+})
+const { templateId, topText, bottomText, fontSize, fillColor, strokeColor, strokeWidth, align, shape, badge } = toRefs(draft)
+const keepText = ref(false)
+const stylesOpen = !window.matchMedia?.('(max-width: 640px)').matches
 const dragging = ref(false)
 const loadedImg = ref<HTMLImageElement | null>(null)
 
@@ -67,20 +62,7 @@ const currentTitle = computed(() => {
 function drawPreview() {
   const canvas = canvasRef.value
   if (!canvas) return
-  renderMemeToCanvas(canvas, {
-    templateId: templateId.value,
-    customImage: loadedImg.value,
-    topText: topText.value,
-    bottomText: bottomText.value,
-    fontSize: fontSize.value,
-    fillColor: fillColor.value,
-    strokeColor: strokeColor.value,
-    strokeWidth: strokeWidth.value,
-    align: align.value,
-    shape: shape.value,
-    badge: badge.value,
-    size: 512,
-  })
+  renderMemeToCanvas(canvas, { ...draft, customImage: loadedImg.value, size: 512 })
 }
 
 watch(
@@ -91,13 +73,16 @@ watch(
       drawPreview()
       return
     }
+    loadedImg.value = null
     const img = new Image()
     img.crossOrigin = 'anonymous'
     img.onload = () => {
+      if (props.incomingImage !== imgInfo) return
       loadedImg.value = img
       drawPreview()
     }
     img.onerror = () => {
+      if (props.incomingImage !== imgInfo) return
       loadedImg.value = null
       drawPreview()
     }
@@ -106,24 +91,21 @@ watch(
   { immediate: true },
 )
 
-watch(
-  () => props.incomingPreset,
-  (preset) => {
-    if (!preset) return
-    loadedImg.value = null
-    emit('clear-incoming-image')
-    templateId.value = preset.templateId
-    topText.value = preset.topText
-    bottomText.value = preset.bottomText
-    drawPreview()
-  },
-)
+function openPreset(preset: MemePreset | null) {
+  if (!preset) return
+  loadedImg.value = null
+  emit('clear-incoming-image')
+  Object.assign(draft, preset)
+}
 
-watch(
-  [templateId, topText, bottomText, fontSize, fillColor, strokeColor, strokeWidth, align, shape, badge],
-  drawPreview,
-)
+function removePreset(index: number) {
+  if (window.confirm(props.locale === 'en' ? 'Delete this saved template?' : '移除此模板？已收藏的成品会保留。')) {
+    emit('remove-preset', index)
+  }
+}
 
+watch(() => props.incomingPreset, openPreset, { immediate: true })
+watch(draft, drawPreview)
 onMounted(drawPreview)
 
 function selectTemplate(id: MemeTemplateId) {
@@ -131,7 +113,7 @@ function selectTemplate(id: MemeTemplateId) {
   loadedImg.value = null
   emit('clear-incoming-image')
   const spec = MEME_TEMPLATES.find((x) => x.id === id)
-  if (spec) {
+  if (spec && !keepText.value) {
     topText.value = spec.defaultTop
     bottomText.value = spec.defaultBottom
   }
@@ -244,6 +226,7 @@ function handleDrop(e: DragEvent) {
       <div class="ctrl-block">
         <div class="ctrl-header">
           <span class="section-title">{{ t(locale, 'maker.templates') }}</span>
+          <label><input v-model="keepText" type="checkbox" /> {{ locale === 'en' ? 'Keep captions' : '换图保留字幕' }}</label>
           <span v-if="incomingImage" class="pill pill-accent">
             {{ t(locale, 'maker.customImage') }}: {{ incomingImage.name }}
           </span>
@@ -264,8 +247,20 @@ function handleDrop(e: DragEvent) {
         </div>
       </div>
 
+      <div class="ctrl-block presets">
+        <button type="button" class="btn btn-sm" :disabled="!!incomingImage" @click="emit('save-preset', { ...draft })">
+          {{ incomingImage ? (locale === 'en' ? 'Built-in templates only' : '仅内置底图可存为模板') : (locale === 'en' ? 'Save editable template' : '保存可编辑模板') }}
+        </button>
+        <div v-for="(preset, i) in presets" :key="i" class="preset-item">
+          <button type="button" class="btn btn-xs" @click="openPreset(preset)">
+            {{ preset.topText || preset.bottomText || preset.templateId }}
+          </button>
+          <button type="button" class="btn btn-xs" :aria-label="locale === 'en' ? 'Remove template' : '移除模板'" @click="removePreset(i)">×</button>
+        </div>
+      </div>
+
       <!-- Captions -->
-      <div class="ctrl-grid-2">
+      <div class="ctrl-grid-2 captions">
         <label class="field">
           <span class="field-label">{{ t(locale, 'maker.topText') }}</span>
           <input v-model="topText" type="text" class="input" data-testid="maker-top-input" />
@@ -276,102 +271,107 @@ function handleDrop(e: DragEvent) {
         </label>
       </div>
 
-      <!-- Typography Sliders -->
-      <div class="ctrl-grid-2">
-        <label class="field">
-          <span class="field-label">{{ t(locale, 'maker.fontSize') }}: <strong class="mono">{{ fontSize }}px</strong></span>
-          <input v-model.number="fontSize" type="range" min="22" max="72" class="range-input" />
-        </label>
-        <label class="field">
-          <span class="field-label">{{ t(locale, 'maker.strokeWidth') }}: <strong class="mono">{{ strokeWidth }}px</strong></span>
-          <input v-model.number="strokeWidth" type="range" min="0" max="10" class="range-input" />
-        </label>
-      </div>
+      <details class="styles" :open="stylesOpen">
+        <summary class="section-title">{{ locale === 'en' ? 'Text style, crop and stickers' : '字体、裁切与贴纸' }}</summary>
+        <!-- Typography Sliders -->
+        <div class="ctrl-grid-2">
+          <label class="field">
+            <span class="field-label">{{ t(locale, 'maker.fontSize') }}: <strong class="mono">{{ fontSize }}px</strong></span>
+            <input v-model.number="fontSize" type="range" min="22" max="72" class="range-input" />
+          </label>
+          <label class="field">
+            <span class="field-label">{{ t(locale, 'maker.strokeWidth') }}: <strong class="mono">{{ strokeWidth }}px</strong></span>
+            <input v-model.number="strokeWidth" type="range" min="0" max="10" class="range-input" />
+          </label>
+        </div>
 
-      <!-- Align & Shape -->
-      <div class="ctrl-grid-2">
-        <div class="field">
-          <span class="field-label">{{ t(locale, 'maker.align') }}</span>
-          <div class="seg-group">
-            <button type="button" class="seg-btn" :class="{ active: align === 'left' }" @click="align = 'left'">L</button>
-            <button type="button" class="seg-btn" :class="{ active: align === 'center' }" @click="align = 'center'">C</button>
-            <button type="button" class="seg-btn" :class="{ active: align === 'right' }" @click="align = 'right'">R</button>
+        <!-- Align & Shape -->
+        <div class="ctrl-grid-2">
+          <div class="field">
+            <span class="field-label">{{ t(locale, 'maker.align') }}</span>
+            <div class="seg-group">
+              <button type="button" class="seg-btn" :class="{ active: align === 'left' }" @click="align = 'left'">L</button>
+              <button type="button" class="seg-btn" :class="{ active: align === 'center' }" @click="align = 'center'">C</button>
+              <button type="button" class="seg-btn" :class="{ active: align === 'right' }" @click="align = 'right'">R</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">{{ t(locale, 'maker.shape') }}</span>
+            <div class="seg-group">
+              <button type="button" class="seg-btn" :class="{ active: shape === 'square' }" @click="shape = 'square'">
+                {{ t(locale, 'maker.shapeSquare') }}
+              </button>
+              <button type="button" class="seg-btn" :class="{ active: shape === 'rounded' }" @click="shape = 'rounded'">
+                {{ t(locale, 'maker.shapeRounded') }}
+              </button>
+              <button type="button" class="seg-btn" :class="{ active: shape === 'circle' }" @click="shape = 'circle'">
+                {{ t(locale, 'maker.shapeCircle') }}
+              </button>
+            </div>
           </div>
         </div>
-        <div class="field">
-          <span class="field-label">{{ t(locale, 'maker.shape') }}</span>
-          <div class="seg-group">
-            <button type="button" class="seg-btn" :class="{ active: shape === 'square' }" @click="shape = 'square'">
-              {{ t(locale, 'maker.shapeSquare') }}
-            </button>
-            <button type="button" class="seg-btn" :class="{ active: shape === 'rounded' }" @click="shape = 'rounded'">
-              {{ t(locale, 'maker.shapeRounded') }}
-            </button>
-            <button type="button" class="seg-btn" :class="{ active: shape === 'circle' }" @click="shape = 'circle'">
-              {{ t(locale, 'maker.shapeCircle') }}
-            </button>
+
+        <!-- Fill & Stroke Colors -->
+        <div class="ctrl-grid-2">
+          <div class="field">
+            <span class="field-label">{{ t(locale, 'maker.fillColor') }}</span>
+            <div class="color-row">
+              <input v-model="fillColor" type="color" class="color-picker" aria-label="Fill color" />
+              <button
+                v-for="c in quickFillColors"
+                :key="c"
+                type="button"
+                class="color-dot"
+                :aria-label="t(locale, 'maker.fillColor') + c"
+                :class="{ active: fillColor.toUpperCase() === c }"
+                :style="{ backgroundColor: c }"
+                @click="fillColor = c"
+              />
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">{{ t(locale, 'maker.strokeColor') }}</span>
+            <div class="color-row">
+              <input v-model="strokeColor" type="color" class="color-picker" aria-label="Stroke color" />
+              <button
+                v-for="c in quickStrokeColors"
+                :key="c"
+                type="button"
+                class="color-dot"
+                :aria-label="t(locale, 'maker.strokeColor') + c"
+                :class="{ active: strokeColor.toUpperCase() === c }"
+                :style="{ backgroundColor: c }"
+                @click="strokeColor = c"
+              />
+            </div>
           </div>
         </div>
-      </div>
 
-      <!-- Fill & Stroke Colors -->
-      <div class="ctrl-grid-2">
-        <div class="field">
-          <span class="field-label">{{ t(locale, 'maker.fillColor') }}</span>
-          <div class="color-row">
-            <input v-model="fillColor" type="color" class="color-picker" aria-label="Fill color" />
+        <!-- Quick Sticker Badges -->
+        <div class="ctrl-block">
+          <span class="field-label">{{ t(locale, 'maker.badge') }}</span>
+          <div class="badge-list">
             <button
-              v-for="c in quickFillColors"
-              :key="c"
               type="button"
-              class="color-dot"
-              :class="{ active: fillColor.toUpperCase() === c }"
-              :style="{ backgroundColor: c }"
-              @click="fillColor = c"
-            />
-          </div>
-        </div>
-        <div class="field">
-          <span class="field-label">{{ t(locale, 'maker.strokeColor') }}</span>
-          <div class="color-row">
-            <input v-model="strokeColor" type="color" class="color-picker" aria-label="Stroke color" />
+              class="chip"
+              :class="{ active: badge === '' }"
+              @click="badge = ''"
+            >
+              {{ t(locale, 'maker.badgeNone') }}
+            </button>
             <button
-              v-for="c in quickStrokeColors"
-              :key="c"
+              v-for="b in QUICK_STICKER_BADGES"
+              :key="b"
               type="button"
-              class="color-dot"
-              :class="{ active: strokeColor.toUpperCase() === c }"
-              :style="{ backgroundColor: c }"
-              @click="strokeColor = c"
-            />
+              class="chip"
+              :class="{ active: badge === b }"
+              @click="badge = b"
+            >
+              {{ b }}
+            </button>
           </div>
         </div>
-      </div>
-
-      <!-- Quick Sticker Badges -->
-      <div class="ctrl-block">
-        <span class="field-label">{{ t(locale, 'maker.badge') }}</span>
-        <div class="badge-list">
-          <button
-            type="button"
-            class="chip"
-            :class="{ active: badge === '' }"
-            @click="badge = ''"
-          >
-            {{ t(locale, 'maker.badgeNone') }}
-          </button>
-          <button
-            v-for="b in QUICK_STICKER_BADGES"
-            :key="b"
-            type="button"
-            class="chip"
-            :class="{ active: badge === b }"
-            @click="badge = b"
-          >
-            {{ b }}
-          </button>
-        </div>
-      </div>
+      </details>
     </div>
   </section>
 </template>
@@ -492,6 +492,12 @@ function handleDrop(e: DragEvent) {
   gap: 8px;
 }
 
+.styles > summary { cursor: pointer; }
+.styles > div { margin-top: 10px; }
+.presets { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.preset-item { display: flex; min-width: 0; max-width: 100%; }
+.preset-item button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctrl-header { flex-wrap: wrap; font-size: 12px; }
 .tpl-strip {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -591,9 +597,15 @@ function handleDrop(e: DragEvent) {
 
 @media (max-width: 640px) {
   .maker-layout {
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
   }
+  .stage-meta, .stage-info-card:not(:has(button)) { display: none; }
+  .canvas-frame { max-width: 256px; align-self: center; }
+  .stage-actions, .color-row { flex-wrap: wrap; }
+  .captions { order: -1; }
+  .maker-stage, .maker-controls { flex: none; }
   .maker-controls {
     overflow: visible;
   }

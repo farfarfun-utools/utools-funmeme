@@ -12,7 +12,7 @@ import {
 
 const props = defineProps<{
   locale: Locale
-  incomingText: string
+  incomingText: { text: string } | null
 }>()
 
 const emit = defineEmits<{
@@ -43,8 +43,8 @@ function draw() {
 watch(
   () => props.incomingText,
   (val) => {
-    if (val && val.trim()) {
-      text.value = val.trim().slice(0, 80)
+    if (val?.text) {
+      text.value = val.text.slice(0, 80)
       draw()
     }
   },
@@ -327,9 +327,15 @@ function handleSave() {
 
 @media (max-width: 640px) {
   .textmeme-layout {
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
   }
+  .preview-card, .controls-card { flex: none; }
+  .canvas-box { max-width: 256px; align-self: center; }
+  .preview-meta { display: none; }
+  .preview-actions { flex-wrap: wrap; }
+  .ctrl-section:has(textarea) { order: -1; }
   .controls-card {
     overflow: visible;
   }

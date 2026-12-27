@@ -8,7 +8,8 @@ import {
   getStarterMemeDataUrl,
   HOT_DISCOVER_TAGS,
   OFFLINE_STARTER_MEMES,
-  type MemeTemplateId,
+  starterPreset,
+  type MemePreset,
 } from '../../lib/templates'
 
 const props = defineProps<{
@@ -23,9 +24,7 @@ const emit = defineEmits<{
     e: 'send-to-maker',
     payload: {
       url?: string
-      templateId?: MemeTemplateId
-      topText?: string
-      bottomText?: string
+      preset?: MemePreset
       title: string
     },
   ): void
@@ -63,9 +62,7 @@ const offlineCards = computed<MemeFeedItem[]>(() => {
       previewUrl: dataUrl,
       source: 'offline',
       tags: spec.tags,
-      templateId: spec.templateId,
-      topText: spec.topText,
-      bottomText: spec.bottomText,
+      preset: starterPreset(spec),
     }
   })
 })
@@ -95,18 +92,18 @@ function handleSourceChange() {
 }
 
 async function handleOnlineFetch() {
-  if (source.value === 'offline') {
-    source.value = 'imgflip'
-  }
-  const activeSource = source.value as Exclude<OnlineSourceId, 'offline'>
+  if (source.value === 'offline' || loading.value) return
+  const activeSource = source.value
   loading.value = true
   errorMsg.value = ''
   needConfigKind.value = ''
   try {
     const res = await fetchOnlineMemes(activeSource, searchQuery.value, props.apiSettings)
+    if (source.value !== activeSource) return
     onlineItems.value = res
     hasFetchedOnline.value = true
   } catch (err) {
+    if (source.value !== activeSource) return
     const code = err instanceof Error ? err.message : String(err)
     if (code === 'need_key') {
       needConfigKind.value = 'key'
@@ -135,19 +132,7 @@ function handleSearchSubmit() {
 }
 
 function handleSendToMaker(card: MemeFeedItem) {
-  if (card.source === 'offline' && card.templateId) {
-    emit('send-to-maker', {
-      templateId: card.templateId as MemeTemplateId,
-      topText: card.topText ?? '',
-      bottomText: card.bottomText ?? '',
-      title: card.title,
-    })
-    return
-  }
-  emit('send-to-maker', {
-    url: card.url,
-    title: card.title,
-  })
+  emit('send-to-maker', { url: card.url, preset: card.preset, title: card.title })
 }
 </script>
 
@@ -180,7 +165,17 @@ function handleSendToMaker(card: MemeFeedItem) {
       </div>
 
       <div class="source-controls">
+        <button
+          v-if="source === 'offline'"
+          type="button"
+          class="btn btn-sm"
+          @click="source = 'imgflip'; handleSourceChange()"
+        >
+          <AppIcon name="globe" :size="13" />
+          {{ locale === 'en' ? 'Search online' : '联网搜索' }}
+        </button>
         <select
+          v-else
           v-model="source"
           class="select source-select"
           data-testid="discover-source-select"
@@ -196,6 +191,7 @@ function handleSendToMaker(card: MemeFeedItem) {
 
         <button
           type="button"
+          v-if="source !== 'offline'"
           class="btn btn-primary fetch-btn"
           :disabled="loading"
           data-testid="discover-fetch-btn"
@@ -246,7 +242,7 @@ function handleSendToMaker(card: MemeFeedItem) {
     <div v-else-if="errorMsg" class="notice-card card notice-err">
       <AppIcon name="globe" :size="16" class="notice-icon" />
       <div class="notice-body">{{ errorMsg }}</div>
-      <button type="button" class="btn btn-sm" @click="source = 'offline'">
+      <button type="button" class="btn btn-sm" @click="source = 'offline'; handleSourceChange()">
         {{ t(locale, 'discover.source.offline') }}
       </button>
     </div>

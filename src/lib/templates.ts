@@ -41,6 +41,8 @@ export interface MemeRenderOptions {
   size?: number
 }
 
+export type MemePreset = Omit<MemeRenderOptions, 'customImage' | 'size'>
+
 export interface StarterMemeSpec {
   id: string
   title: string
@@ -1143,10 +1145,8 @@ export function getTemplateThumbnail(templateId: MemeTemplateId): string {
 
 const starterCache = new Map<string, string>()
 
-export function getStarterMemeDataUrl(spec: StarterMemeSpec): string {
-  const cached = starterCache.get(spec.id)
-  if (cached) return cached
-  const url = renderMemeDataUrl({
+export function starterPreset(spec: StarterMemeSpec): MemePreset {
+  return {
     templateId: spec.templateId,
     topText: spec.topText,
     bottomText: spec.bottomText,
@@ -1157,8 +1157,13 @@ export function getStarterMemeDataUrl(spec: StarterMemeSpec): string {
     align: 'center',
     shape: 'square',
     badge: spec.badge,
-    size: 384,
-  })
+  }
+}
+
+export function getStarterMemeDataUrl(spec: StarterMemeSpec): string {
+  const cached = starterCache.get(spec.id)
+  if (cached) return cached
+  const url = renderMemeDataUrl({ ...starterPreset(spec), size: 384 })
   if (url) starterCache.set(spec.id, url)
   return url
 }
